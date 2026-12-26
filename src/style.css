@@ -155,18 +155,18 @@ body.full button.primary,body.full button.primary:hover{
 }
 body.full #exit{
   display:flex;align-items:center;justify-content:center;
-  position:fixed;z-index:30;top:calc(6px + env(safe-area-inset-top));
-  left:calc(6px + env(safe-area-inset-left));bottom:auto;
-  width:34px;height:34px;min-height:34px;padding:0;
+  position:fixed;z-index:30;top:calc(14px + env(safe-area-inset-top));
+  left:calc(14px + env(safe-area-inset-left));bottom:auto;
+  width:36px;height:36px;min-height:36px;padding:0;
   border:1px solid rgba(255,255,255,.58);border-radius:8px;
   background:rgba(18,41,27,.72);color:#fff;
   box-shadow:0 2px 8px rgba(0,0,0,.22);
 }
 body.full #exit svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 body.full .tour-actions>#tur{
-  position:fixed;z-index:30;top:calc(6px + env(safe-area-inset-top));
-  right:calc(6px + env(safe-area-inset-right));
-  width:112px;height:34px;min-height:34px;padding:0 8px;
+  position:fixed;z-index:30;top:calc(14px + env(safe-area-inset-top));
+  right:calc(14px + env(safe-area-inset-right));
+  width:116px;height:36px;min-height:36px;padding:0 8px;
   font-size:10px;border:1px solid rgba(255,255,255,.58);border-radius:8px;
   background:rgba(18,41,27,.72);color:#fff;
   box-shadow:0 2px 8px rgba(0,0,0,.22);
