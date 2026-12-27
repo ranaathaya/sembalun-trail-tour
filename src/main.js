@@ -67,6 +67,7 @@ const map = new maplibregl.Map({
   },
   center: START, zoom: 14, pitch: 62, bearing: -125,
   maxPitch: 75, minZoom: 9, maxZoom: 18.5,
+  canvasContextAttributes: { preserveDrawingBuffer: true },
   pixelRatio: Math.min(devicePixelRatio, 1.5),   // jauh lebih ringan di HP
   fadeDuration: 0,
   attributionControl: { compact: true }
@@ -163,21 +164,95 @@ function setPlayLabel() {
     : (playing ? 'Jeda' : s >= track.total ? 'Ulangi tur' : s > 0 ? 'Lanjutkan' : 'Mulai tur');
 }
 
+let captureCanvas = null, captureContext = null, captureFrame = 0;
+
+function roundedRect(ctx, x, y, w, h, radius, fill) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function drawCaptureFrame() {
+  if (!captureContext || recorder?.state !== 'recording') return;
+  const shell = $('map-shell');
+  const width = shell.clientWidth, height = shell.clientHeight;
+  const scale = captureCanvas.width / width;
+  const ctx = captureContext;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const mapCanvas = map.getCanvas();
+  try { ctx.drawImage(mapCanvas, 0, 0, width, height); } catch {}
+  // Render UI overlays and the HTML map markers on top of the WebGL map.
+  const panel = $('panel').getBoundingClientRect();
+  roundedRect(ctx, panel.left, panel.top, panel.width, panel.height, 14, 'rgba(18,41,27,.92)');
+  ctx.textBaseline = 'middle';
+  const metrics = [
+    ['Jarak (km)', $('s-km').textContent],
+    ['Elevasi (mdpl)', $('s-ele').textContent],
+    ['Total naik (m)', $('s-gain').textContent],
+    ['Kemiringan (%)', $('s-slope').textContent]
+  ];
+  const cell = panel.width / 4;
+  metrics.forEach((item, i) => {
+    const x = panel.left + cell * (i + .5);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b9d0ae'; ctx.font = '10px sans-serif';
+    ctx.fillText(item[0], x, panel.top + 15);
+    ctx.fillStyle = '#f3f7ea'; ctx.font = 'bold 19px sans-serif';
+    ctx.fillText(item[1], x, panel.top + 39);
+  });
+  const profile = $('profile');
+  try { ctx.drawImage(profile, panel.left + 12, panel.top + 55, panel.width - 24, 34); } catch {}
+  // MapLibre HTML markers do not live in the WebGL canvas, so paint their screen positions.
+  document.querySelectorAll('.pin').forEach(pin => {
+    const dot = pin.querySelector('i');
+    if (!dot) return;
+    const r = dot.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    ctx.beginPath(); ctx.arc(x, y, pin.classList.contains('hiker') ? 8 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = pin.classList.contains('finish') ? '#ef6a4c' : pin.classList.contains('hiker') ? '#ffb02e' : '#b8ec6a';
+    ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+    const label = pin.querySelector('span')?.textContent;
+    if (label) {
+      ctx.font = 'bold 11px sans-serif';
+      const tw = ctx.measureText(label).width;
+      roundedRect(ctx, x - tw / 2 - 7, y - 24, tw + 14, 19, 5, '#12291b');
+      ctx.textAlign = 'center'; ctx.fillStyle = '#f3f7ea'; ctx.fillText(label, x, y - 14);
+    }
+  });
+  // Fullscreen exit and record controls.
+  const drawButton = (id, label, align) => {
+    const r = $(id).getBoundingClientRect();
+    roundedRect(ctx, r.left, r.top, r.width, r.height, 8, 'rgba(18,41,27,.88)');
+    ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(label, r.left + r.width / 2, r.top + r.height / 2);
+  };
+  drawButton('exit', 'Keluar', 'left');
+  drawButton('tur', recorder?.state === 'recording' ? 'Stop rekam' : 'Rekam tur', 'right');
+  captureFrame = requestAnimationFrame(drawCaptureFrame);
+}
+
 async function startRecording() {
-  if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) {
-    alert('Perekaman layar belum didukung browser ini. Coba Chrome versi terbaru atau browser desktop.');
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+    alert('Browser ini belum mendukung perekaman video dari halaman. Coba Chrome terbaru.');
     return;
   }
   try {
-    recordingStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 30, max: 30 } }, audio: false
-    });
+    const shell = $('map-shell');
+    captureCanvas = document.createElement('canvas');
+    const scale = Math.min(1.5, Math.max(1, 1280 / shell.clientWidth));
+    captureCanvas.width = Math.round(shell.clientWidth * scale);
+    captureCanvas.height = Math.round(shell.clientHeight * scale);
+    captureContext = captureCanvas.getContext('2d');
+    recordingStream = captureCanvas.captureStream(24);
     const candidates = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
     recordingMime = candidates.find(type => MediaRecorder.isTypeSupported(type)) || '';
     recorder = new MediaRecorder(recordingStream, recordingMime ? { mimeType: recordingMime } : undefined);
     recordedChunks = [];
     recorder.ondataavailable = event => { if (event.data?.size) recordedChunks.push(event.data); };
     recorder.onstop = () => {
+      cancelAnimationFrame(captureFrame);
       const type = recorder?.mimeType || recordingMime || 'video/webm';
       const blob = new Blob(recordedChunks, { type });
       if (recordedUrl) URL.revokeObjectURL(recordedUrl);
@@ -188,26 +263,24 @@ async function startRecording() {
       button.hidden = false;
       button.dataset.filename = 'bao-daya-trail-tour-' + new Date().toISOString().replace(/[:.]/g, '-') + '.' + ext;
       recordingStream?.getTracks().forEach(track => track.stop());
-      recordingStream = null;
-      recorder = null;
+      recordingStream = null; captureCanvas = null; captureContext = null; recorder = null;
       setPlayLabel();
     };
-    recordingStream.getVideoTracks()[0]?.addEventListener('ended', () => {
-      if (recorder?.state === 'recording') stopRecording();
-    }, { once: true });
     recorder.start(1000);
     setPlayLabel();
+    drawCaptureFrame();
     play();
   } catch (error) {
-    console.warn('Perekaman dibatalkan atau gagal:', error);
+    console.warn('Perekaman gagal:', error);
     recordingStream?.getTracks().forEach(track => track.stop());
     recordingStream = null;
-    if (error.name !== 'NotAllowedError') alert('Tidak bisa memulai rekaman: ' + error.message);
+    alert('Tidak bisa memulai rekaman: ' + error.message);
   }
 }
 
 function stopRecording() {
   if (recorder?.state === 'recording') recorder.stop();
+  cancelAnimationFrame(captureFrame);
   recordingStream?.getTracks().forEach(track => track.stop());
   pause();
 }
