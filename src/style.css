@@ -243,3 +243,7 @@ body.full .tour-actions>#tur{
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
+
+#download-video{display:block;width:100%;margin-top:8px;background:#ffb02e;color:#1d1a0b;font-weight:700}
+#download-video[hidden]{display:none}
+body.full #download-video{display:none}

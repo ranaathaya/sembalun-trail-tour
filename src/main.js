@@ -24,6 +24,7 @@ let track, hiker, routeBounds;
 let s = 0, playing = false, following = false, speed = 1, view = 'tinggi';
 let frame = 0, last = 0, lastPaint = 0, cam = null;
 let flat = false, routeVisible = true;
+let recorder = null, recordingStream = null, recordedChunks = [], recordedUrl = null, recordingMime = '';
 let overview = true;                // true selama peta menampilkan seluruh rute
 
 // Di HP landscape panel ada di kiri, selain itu di bawah.
@@ -152,12 +153,63 @@ function tick(now) {
   follow(dt);
   updateHud();
   if (now - lastPaint > 100) { paintProgress(); lastPaint = now; }
-  if (s >= track.total) { pause(); showAll(); return; }
+  if (s >= track.total) { pause(); showAll(); if (recorder?.state === 'recording') stopRecording(); return; }
   frame = requestAnimationFrame(tick);
 }
 
 function setPlayLabel() {
-  $('tur').textContent = playing ? 'Jeda' : s >= track.total ? 'Ulangi tur' : s > 0 ? 'Lanjutkan' : 'Mulai tur';
+  $('tur').textContent = document.body.classList.contains('full')
+    ? (recorder?.state === 'recording' ? 'Stop rekam' : 'Rekam tur')
+    : (playing ? 'Jeda' : s >= track.total ? 'Ulangi tur' : s > 0 ? 'Lanjutkan' : 'Mulai tur');
+}
+
+async function startRecording() {
+  if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder) {
+    alert('Perekaman layar belum didukung browser ini. Coba Chrome versi terbaru atau browser desktop.');
+    return;
+  }
+  try {
+    recordingStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 30, max: 30 } }, audio: false
+    });
+    const candidates = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    recordingMime = candidates.find(type => MediaRecorder.isTypeSupported(type)) || '';
+    recorder = new MediaRecorder(recordingStream, recordingMime ? { mimeType: recordingMime } : undefined);
+    recordedChunks = [];
+    recorder.ondataavailable = event => { if (event.data?.size) recordedChunks.push(event.data); };
+    recorder.onstop = () => {
+      const type = recorder?.mimeType || recordingMime || 'video/webm';
+      const blob = new Blob(recordedChunks, { type });
+      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+      recordedUrl = URL.createObjectURL(blob);
+      const ext = type.includes('mp4') ? 'mp4' : 'webm';
+      const button = $('download-video');
+      button.textContent = 'Download rekaman .' + ext.toUpperCase();
+      button.hidden = false;
+      button.dataset.filename = 'bao-daya-trail-tour-' + new Date().toISOString().replace(/[:.]/g, '-') + '.' + ext;
+      recordingStream?.getTracks().forEach(track => track.stop());
+      recordingStream = null;
+      recorder = null;
+      setPlayLabel();
+    };
+    recordingStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      if (recorder?.state === 'recording') stopRecording();
+    }, { once: true });
+    recorder.start(1000);
+    setPlayLabel();
+    play();
+  } catch (error) {
+    console.warn('Perekaman dibatalkan atau gagal:', error);
+    recordingStream?.getTracks().forEach(track => track.stop());
+    recordingStream = null;
+    if (error.name !== 'NotAllowedError') alert('Tidak bisa memulai rekaman: ' + error.message);
+  }
+}
+
+function stopRecording() {
+  if (recorder?.state === 'recording') recorder.stop();
+  recordingStream?.getTracks().forEach(track => track.stop());
+  pause();
 }
 
 function play() {
@@ -244,7 +296,23 @@ function seek(value) {
   setPlayLabel();
 }
 
-$('tur').onclick = () => playing ? pause() : play();
+$('tur').onclick = () => {
+  if (document.body.classList.contains('full')) {
+    if (recorder?.state === 'recording') stopRecording();
+    else startRecording();
+  } else {
+    playing ? pause() : play();
+  }
+};
+$('download-video').onclick = () => {
+  if (!recordedUrl) return;
+  const a = document.createElement('a');
+  a.href = recordedUrl;
+  a.download = $('download-video').dataset.filename || 'bao-daya-trail-tour.webm';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+};
 $('seek').oninput = e => { pause(); seek(e.target.value / 10000 * track.total); };
 $('home').onclick = () => { pause(); s = 0; paintProgress(); updateHud(); setPlayLabel(); showAll(); };
 const SPEEDS = [0.5, 1, 2, 3, 4];
@@ -295,7 +363,9 @@ $('rute').onclick = () => {
 // Layar penuh berbasis CSS selalu aktif; fullscreen native hanya peningkatan opsional.
 let nativeFullscreenActive = false;
 function setFull(on) {
+  if (!on && recorder?.state === 'recording') stopRecording();
   document.body.classList.toggle('full', on);
+  setPlayLabel();
   toggle('full', on);
   map.resize();
   drawProfile();
